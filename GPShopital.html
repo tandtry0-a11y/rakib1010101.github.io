@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>নিকটতম হাসপাতাল খোঁজক | GPS Hospital Finder</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS (Map) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@300;400;500;600;700&display=swap');
+        
+        body {
+            font-family: 'Hind Siliguri', sans-serif;
+        }
+        
+        #map {
+            height: 400px;
+            width: 100%;
+            z-index: 1;
+        }
+        
+        .loading-spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .hospital-card {
+            transition: all 0.3s ease;
+        }
+        
+        .hospital-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+        
+        .pulse-ring {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: rgba(59, 130, 246, 0.4);
+            animation: pulse-ring 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        
+        @keyframes pulse-ring {
+            0% { transform: scale(0.33); }
+            80%, 100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+
+    <!-- Header -->
+    <header class="bg-gradient-to-r from-blue-600 to-blue-800 text-white shadow-lg sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-4 flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <i class="fas fa-hospitals text-2xl"></i>
+                <div>
+                    <h1 class="text-xl font-bold">নিকটতম হাসপাতাল খোঁজক</h1>
+                    <p class="text-xs text-blue-200">GPS ভিত্তিক জরুরী সেবা</p>
+                </div>
+            </div>
+            <button onclick="getLocation()" class="bg-white text-blue-700 px-4 py-2 rounded-full font-semibold hover:bg-blue-50 transition flex items-center space-x-1 shadow-md">
+                <i class="fas fa-location-arrow"></i>
+                <span>আবার খোঁজুন</span>
+            </button>
+        </div>
+    </header>
+
+    <div class="container mx-auto px-4 py-6 max-w-4xl">
+        
+        <!-- Status Bar -->
+        <div id="statusBar" class="mb-6 p-4 bg-blue-100 border-l-4 border-blue-600 rounded-r-lg flex items-center">
+            <i class="fas fa-info-circle text-blue-600 mr-3 text-xl"></i>
+            <div>
+                <p class="font-semibold text-blue-800">আপনার লোকেশন প্রয়োজন</p>
+                <p class="text-sm text-blue-600">আমাদের আপনার GPS অনুমতি দিন যাতে আমরা নিকরতম হাসপাতাল খুঁজে বের করতে পারি।</p>
+            </div>
+        </div>
+
+        <!-- Loading Section -->
+        <div id="loadingSection" class="hidden flex-col items-center justify-center py-12">
+            <div class="loading-spinner mb-4"></div>
+            <p class="text-gray-600 font-medium">আপনার লোকেশন নেওয়া হচ্ছে...</p>
+            <p class="text-sm text-gray-500 mt-2">দয়া করে অপেক্ষা করুন</p>
+        </div>
+
+        <!-- Map Section -->
+        <div id="mapSection" class="hidden mb-6 bg-white rounded-xl shadow-md overflow-hidden">
+            <div class="p-4 bg-gray-50 border-b flex justify-between items-center">
+                <h2 class="font-bold text-gray-800 flex items-center">
+                    <i class="fas fa-map-marked-alt mr-2 text-blue-600"></i>
+                    ম্যাপে দেখুন
+                </h2>
+                <span id="rangeInfo" class="text-sm bg-blue-100 text-blue-800 px-3 py-1 rounded-full">৫ কিলোমিটারের মধ্যে</span>
+            </div>
+            <div id="map"></div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="resultsSection" class="hidden">
+            <h2 class="text-2xl font-bold text-gray-800 mb-4 flex items-center">
+                <i class="fas fa-list-ul mr-2 text-blue-600"></i>
+                নিকরতম হাসপাতালসমূহ
+                <span id="hospitalCount" class="ml-2 bg-blue-600 text-white text-sm px-2 py-1 rounded-full">0</span>
+            </h2>
+            
+            <div id="hospitalList" class="space-y-4">
+                <!-- Hospital cards will be inserted here -->
+            </div>
+        </div>
+
+        <!-- No Results -->
+        <div id="noResults" class="hidden text-center py-12 bg-white rounded-xl shadow-md">
+            <i class="fas fa-search-location text-6xl text-gray-300 mb-4"></i>
+            <h3 class="text-xl font-semibold text-gray-700 mb-2">কোনো হাসপাতাল পাওয়া যায়নি</h3>
+            <p class="text-gray-500">আপনার এলাকায় ৫ কিলোমিটারের মধ্যে কোনো হাসপাতাল খুঁজে পাওয়া যায়নি।</p>
+            <button onclick="searchWider()" class="mt-4 bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition">
+                ১০ কিলোমিটার পর্যন্ত খোঁজুন
+            </button>
+        </div>
+
+        <!-- Error Section -->
+        <div id="errorSection" class="hidden bg-red-100 border-l-4 border-red-500 rounded-r-lg p-4">
+            <div class="flex items-center">
+                <i class="fas fa-exclamation-triangle text-red-500 mr-3 text-xl"></i>
+                <div>
+                    <p class="font-bold text-red-800">ত্রুটি হয়েছে</p>
+                    <p id="errorMessage" class="text-sm text-red-700"></p>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Footer -->
+    <footer class="bg-gray-800 text-gray-300 py-6 mt-12">
+        <div class="container mx-auto px-4 text-center">
+            <p class="text-sm">© 2024 GPS Hospital Finder | OpenStreetMap ডাটাবেস ব্যবহৃত</p>
+            <p class="text-xs mt-2 text-gray-500">জরুরী অবস্থায় ৯৯৯ এ কল করুন</p>
+        </div>
+    </footer>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        let userLat = null;
+        let userLon = null;
+        let map = null;
+        let markers = [];
+        let searchRadius = 5000; // 5km default
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            getLocation();
+        });
+
+        function getLocation() {
+            const statusBar = document.getElementById('statusBar');
+            const loadingSection = document.getElementById('loadingSection');
+            const errorSection = document.getElementById('errorSection');
+            const resultsSection = document.getElementById('resultsSection');
+            
+            // Reset UI
+            errorSection.classList.add('hidden');
+            resultsSection.classList.add('hidden');
+            document.getElementById('mapSection').classList.add('hidden');
+            document.getElementById('noResults').classList.add('hidden');
+            
+            if (navigator.geolocation) {
+                loadingSection.classList.remove('hidden');
+                loadingSection.classList.add('flex');
+                
+                navigator.geolocation.getCurrentPosition(
+                    showPosition, 
+                    showError,
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 0
+                    }
+                );
+            } else {
+                showError({ message: "আপনার ব্রাউজার Geolocation সমর্থন করে না" });
+            }
+        }
+
+        function showPosition(position) {
+            userLat = position.coords.latitude;
+            userLon = position.coords.longitude;
+            
+            document.getElementById('loadingSection').classList.add('hidden');
+            document.getElementById('statusBar').innerHTML = `
+                <i class="fas fa-check-circle text-green-600 mr-3 text-xl"></i>
+                <div>
+                    <p class="font-semibold text-green-800">লোকেশন পাওয়া গেছে</p>
+                    <p class="text-sm text-green-600">আপনার বর্তমান অবস্থান: ${userLat.toFixed(4)}, ${userLon.toFixed(4)}</p>
+                </div>
+            `;
+            
+            initMap(userLat, userLon);
+            fetchHospitals(userLat, userLon, searchRadius);
+        }
+
+        function showError(error) {
+            document.getElementById('loadingSection').classList.add('hidden');
+            const errorSection = document.getElementById('errorSection');
+            const errorMessage = document.getElementById('errorMessage');
+            
+            let message = "";
+            if (error.code === 1 || error.message.includes("denied")) {
+                message = "লোকেশন এক্সেস বন্ধ আছে। দয়া করে ব্রাউজার সেটিংস থেকে লোকেশন অনুমতি দিন।";
+            } else if (error.code === 2) {
+                message = "লোকেশন ডাটা অনুপলব্ধ। দয়া করে আবার চেষ্টা করুন।";
+            } else if (error.code === 3) {
+                message = "সময় শেষ হয়ে গেছে। দয়া করে আবার চেষ্টা করুন।";
+            } else {
+                message = error.message || "একটি অজানা ত্রুটি হয়েছে।";
+            }
+            
+            errorMessage.textContent = message;
+            errorSection.classList.remove('hidden');
+        }
+
+        function initMap(lat, lon) {
+            document.getElementById('mapSection').classList.remove('hidden');
+            
+            if (map) {
+                map.remove();
+            }
+            
+            map = L.map('map').setView([lat, lon], 14);
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+            
+            // User location marker with pulse effect
+            const userIcon = L.divIcon({
+                className: 'custom-div-icon',
+                html: `<div style="background-color: #3b82f6; width: 16px; height: 16px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 0 rgba(59, 130, 246, 0.4); animation: pulse 2s infinite;"></div>`,
+                iconSize: [20, 20],
+                iconAnchor: [10, 10]
+            });
+            
+            L.marker([lat, lon], {icon: userIcon}).addTo(map)
+                .bindPopup('<b>আপনার অবস্থান</b>').openPopup();
+        }
+
+        function fetchHospitals(lat, lon, radius) {
+            // Overpass API query for hospitals
+            const query = `
+                [out:json][timeout:25];
+                (
+                  node["amenity"="hospital"](around:${radius},${lat},${lon});
+                  node["healthcare"="hospital"](around:${radius},${lat},${lon});
+                  way["amenity"="hospital"](around:${radius},${lat},${lon});
+                  way["healthcare"="hospital"](around:${radius},${lat},${lon});
+                );
+                out body center;
+                >;
+                out skel qt;
+            `;
+            
+            const url = 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query);
+            
+            fetch(url)
+                .then(response => response.json())
+                .then(data => {
+                    processHospitals(data.elements, lat, lon);
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    showError({ message: "হাসপাতালের তথ্য লোড করতে সমস্যা হয়েছে। ইন্টারনেট সংযোগ চেক করুন।" });
+                });
+        }
+
+        function processHospitals(elements, userLat, userLon) {
+            const hospitals = [];
+            const seen = new Set();
+            
+            elements.forEach(element => {
+                if (element.tags && (element.tags.amenity === 'hospital' || element.tags.healthcare === 'hospital')) {
+                    // Avoid duplicates
+                    const key = element.tags.name || element.id;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    
+                    let hLat, hLon;
+                    if (element.type === 'node') {
+                        hLat = element.lat;
+                        hLon = element.lon;
+                    } else if (element.center) {
+                        hLat = element.center.lat;
+                        hLon = element.center.lon;
+                    } else {
+                        return;
+                    }
+                    
+                    const distance = calculateDistance(userLat, userLon, hLat, hLon);
+                    
+                    hospitals.push({
+                        id: element.id,
+                        name: element.tags.name || 'অজানা হাসপাতাল',
+                        phone: element.tags.phone || element.tags['contact:phone'] || 'ফোন নম্বর নেই',
+                        address: element.tags['addr:full'] || element.tags['addr:street'] || element.tags['addr:place'] || 'ঠিকানা পাওয়া যায়নি',
+                        area: element.tags['addr:suburb'] || element.tags['addr:city'] || element.tags['addr:district'] || 'নিকটবর্তী এলাকা',
+                        lat: hLat,
+                        lon: hLon,
+                        distance: distance,
+                        beds: element.tags.beds || '',
+                        emergency: element.tags.emergency === 'yes' ? true : false,
+                        operator: element.tags.operator || ''
+                    });
+                }
+            });
+            
+            // Sort by distance
+            hospitals.sort((a, b) => a.distance - b.distance);
+            
+            displayHospitals(hospitals);
+        }
+
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Earth's radius in km
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+
+        function displayHospitals(hospitals) {
+            const resultsSection = document.getElementById('resultsSection');
+            const hospitalList = document.getElementById('hospitalList');
+            const hospitalCount = document.getElementById('hospitalCount');
+            const noResults = document.getElementById('noResults');
+            
+            hospitalList.innerHTML = '';
+            hospitalCount.textContent = hospitals.length;
+            
+            if (hospitals.length === 0) {
+                noResults.classList.remove('hidden');
+                return;
+            }
+            
+            resultsSection.classList.remove('hidden');
+            
+            // Custom icon for hospitals
+            const hospitalIcon = L.icon({
+                iconUrl: 'https://cdn-icons-png.flaticon.com/512/33/33780.png',
+                iconSize: [30, 30],
+                iconAnchor: [15, 30],
+                popupAnchor: [0, -30]
+            });
+            
+            hospitals.forEach((hospital, index) => {
+                // Add marker to map
+                const marker = L.marker([hospital.lat, hospital.lon], {icon: hospitalIcon})
+                    .addTo(map)
+                    .bindPopup(`<b>${hospital.name}</b><br>${hospital.distance.toFixed(1)} কিমি দূরে`);
+                markers.push(marker);
+                
+                // Create card
+                const card = document.createElement('div');
+                card.className = 'hospital-card bg-white rounded-xl shadow-md p-5 border-l-4 border-blue-500';
+                
+                const emergencyBadge = hospital.emergency ? 
+                    `<span class="bg-red-100 text-red-700 text-xs font-bold px-2 py-1 rounded-full ml-2">২৪/৭ জরুরী</span>` : '';
+                
+                const phoneLink = hospital.phone !== 'ফোন নম্বর নেই' ? 
+                    `<a href="tel:${hospital.phone}" class="text-green-600 hover:text-green-800 font-semibold"><i class="fas fa-phone-alt mr-1"></i> ${hospital.phone}</a>` :
+                    `<span class="text-gray-400"><i class="fas fa-phone-alt mr-1"></i> ফোন নম্বর নথিভুক্ত নেই</span>`;
+                
+                const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${hospital.lat},${hospital.lon}`;
+                
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex-1">
+                            <div class="flex items-center flex-wrap gap-2">
+                                <h3 class="text-lg font-bold text-gray-800">${hospital.name}</h3>
+                                ${emergencyBadge}
+                                <span class="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-1 rounded-full">${hospital.distance.toFixed(1)} কিমি</span>
+                            </div>
+                            <p class="text-sm text-gray-500 mt-1"><i class="fas fa-map-marker-alt mr-1 text-red-500"></i> ${hospital.area}</p>
+                        </div>
+                        <div class="text-right ml-4">
+                            <span class="text-3xl font-bold text-blue-600">#${index + 1}</span>
+                        </div>
+                    </div>
+                    
+                    <div class="space-y-2 mb-4">
+                        <div class="flex items-start">
+                            <i class="fas fa-home text-blue-500 mt-1 mr-2 w-5"></i>
+                            <p class="text-gray-700 text-sm">${hospital.address}</p>
+                        </div>
+                        <div class="flex items-center">
+                            <i class="fas fa-phone text-green-500 mr-2 w-5"></i>
+                            ${phoneLink}
+                        </div>
+                        ${hospital.beds ? `
+                        <div class="flex items-center">
+                            <i class="fas fa-bed text-purple-500 mr-2 w-5"></i>
+                            <p class="text-gray-600 text-sm">${hospital.beds}টি বেড</p>
+                        </div>
+                        ` : ''}
+                    </div>
+                    
+                    <div class="flex space-x-3 pt-3 border-t">
+                        <a href="${directionsUrl}" target="_blank" class="flex-1 bg-blue-600 text-white text-center py-2 rounded-lg hover:bg-blue-700 transition flex items-center justify-center">
+                            <i class="fas fa-directions mr-2"></i>
+                            দিকনির্দেশনা
+                        </a>
+                        ${hospital.phone !== 'ফোন নম্বর নেই' ? `
+                        <a href="tel:${hospital.phone}" class="flex-1 bg-green-600 text-white text-center py-2 rounded-lg hover:bg-green-700 transition flex items-center justify-center">
+                            <i class="fas fa-phone-alt mr-2"></i>
+                            কল করুন
+                        </a>
+                        ` : ''}
+                        <button onclick="showOnMap(${hospital.lat}, ${hospital.lon})" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-300 transition">
+                            <i class="fas fa-map-pin"></i>
+                        </button>
+                    </div>
+                `;
+                
+                hospitalList.appendChild(card);
+            });
+            
+            // Fit map to show all markers
+            const group = new L.featureGroup(markers);
+            map.fitBounds(group.getBounds().extend([userLat, userLon]).pad(0.1));
+        }
+
+        function showOnMap(lat, lon) {
+            document.getElementById('map').scrollIntoView({ behavior: 'smooth' });
+            map.setView([lat, lon], 17);
+        }
+
+        function searchWider() {
+            searchRadius = 10000; // 10km
+            document.getElementById('rangeInfo').textContent = '১০ কিলোমিটারের মধ্যে';
+            fetchHospitals(userLat, userLon, searchRadius);
+        }
+
+        // Add pulse animation style dynamically
+        const style = document.createElement('style');
+        style.textContent = `
+            @keyframes pulse {
+                0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.7); }
+                70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+                100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+            }
+        `;
+        document.head.appendChild(style);
+    </script>
+</body>
+</html>
